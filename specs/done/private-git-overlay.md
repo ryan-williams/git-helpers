@@ -1,6 +1,6 @@
 # `git private`: private configuration beside public source
 
-Status: ready for implementation in `~/.rc/git`. The requester approved the explicit `git private` approach and asked for this handoff spec on 2026-11-07. Commit the initial spec before implementing it, update it alongside implementation commits, then move it to `specs/done/` with the final implementation.
+Status: complete and verified on 2026-11-07. The requester approved the explicit `git private` approach and asked for this handoff spec on 2026-11-07. The initial spec was committed as `556aef2` before implementation; this completed spec is archived with the final implementation.
 
 ## Problem and intended result
 
@@ -70,6 +70,29 @@ Use disposable fixtures under this project's `tmp/`, with synthetic configuratio
 ## Delivery
 
 Implement and verify the helper in `~/.rc/git`, document its command examples and limitations, and keep this spec synchronized. Do not use this project as a live credential migration or initialize a private remote for the user as part of implementation. Once complete, move the spec to `specs/done/` with the final corresponding commit.
+
+## Implementation decisions and delivered behavior
+
+- Entry point: executable `private/git-private` with Click/uv metadata; implementation in `git_helpers/private.py`. The top-level `.git-rc` adds `private/` to PATH. `git private -h` shows help through Git's external-command discovery. No optional short aliases were added.
+- Commands: `init`, `add`, `status`, `diff`, `log`, `show`, `commit`, `remote`, `push`, and `materialize`. `init --attach --store PATH` is the explicit local bootstrap operation for an existing unbound private history; no clone helper or hook is automatically installed.
+- Manifest: private-owned root `.git-private.json`, with schema version `1`, a sorted exact `paths` list, and `public_commit`. Commits record public HEAD and stage only this metadata plus previously selected private files. Canonical manifest blobs are staged without content filtering; a private `info/attributes` override keeps shared filters from changing metadata comparisons. Unrelated attributes and hook configuration are preserved.
+- Identity: a generated `private.projectId` in public local config, plus each canonical worktree path, determines the default external store under `${XDG_DATA_HOME:-$HOME/.local/share}/git-private/`. Public local `private.store<worktree-path-hash>` keys hold absolute locators. Private local `private.worktree`, `private.publicId`, and `private.format` bind stores to the checkout and public repository. This also prevents a replacement repository at the same path from accidentally reusing an old store. Linked worktrees have separate stores while sharing per-worktree public exclude blocks.
+- Reattachment: moving the public checkout preserves its local identity; `init --rebind --store PATH` reconnects it only when the old worktree path is absent. Cloning private metadata into an external bare directory produces an unbound store that can be explicitly attached to a fresh public clone. A changed store location requires explicitly replacing its old public local locator, as documented in the README.
+- Ownership: both public index/HEAD and private index/HEAD are checked, including staged deletions, exact and file/directory-prefix conflicts, and conservative case-insensitive comparison. Directory expansion, symlinks, traversal, control characters, nested repositories, and metadata enrollment are refused. Literal filenames beginning with `-` or pathspec-like `:` syntax work after `--`. Deletion and unenrollment are intentionally outside this first command surface.
+- Exclusions: exact escaped patterns in managed public common `info/exclude` blocks; actual public ignore behavior is checked before staging. Negating shared rules fail with their location. Failed enrollment restores the previous manifest, private index, and exclusion block. Manifest exclusion is checked before creating a new store so a rejected init can be retried after correcting the ignore rule.
+- Materialization: explicit, committed blobs only, with all public ownership, parent, mode, symlink, and existing-file checks completed before writing. `--resume` accepts only existing files whose bytes and executable mode already match HEAD. Ordinary user files are never overwritten; no content filters are run during materialization.
+- Publishing: `remote NAME URL` registers an existing destination without creating it. `push [NAME]` verifies effective GitHub destination visibility and repository identity through `gh repo view`; unknown/public/error responses fail closed. Non-GitHub supported URLs require `remote --trust-private` for the exact effective push URL. Push uses the verified remote name so Git does not apply URL rewrites a second time, and explicitly disables mirror, automatic tag, and submodule expansion. Only `HEAD` to its current branch is pushed; no force mode exists.
+- Scope: the implementation and tests did not initialize a live private store, read live credential files, or create/push any remote. All fixtures use synthetic values under this project's `tmp/`. The unrelated `github/github-run-watch` edit remains unchanged.
+
+## Verification
+
+- `python -m unittest discover -s test -p private_test.py`: **35 passed**, 49.460 seconds. Includes the existing `test/help/command-exists-test` shell suite run inside an isolated fixture, plus discovery of the new executable. Fixtures cover all nine acceptance-test categories above, including mocked upload commands; none contacts or creates a real remote.
+- `python -m unittest discover -s test -p github_open_web_test.py`: **7 passed**, 1.580 seconds; existing `ghow` regression behavior remains intact.
+- `PATH="$PWD/private:$PATH" git private -h`: **passed**, command discovered by Git and expected command list displayed. This only requests help and creates no private store.
+- `python -m compileall -q git_helpers/private.py private/git-private test/private_test.py`: **passed**.
+- `bash -n .git-rc`: **passed**.
+- `git diff --check`: **passed**.
+- The legacy all-project `run-tests` entry point was not used: it combines obsolete pylint/nosetests flags with a cleanup script that removes the project's whole `tmp/` directory. Relevant existing command-discovery tests were exercised safely in a disposable fixture instead, without changing that harness.
 
 ## References
 

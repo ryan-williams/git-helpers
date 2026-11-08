@@ -24,6 +24,7 @@
         - [`gdj` (`git-diff-json.py`)](#gdj)
     - [Update commit parents](#parents)
     - [Query GitHub Actions runs](#gh-run-list)
+    - [Private configuration beside public source](#private-configuration-beside-public-source)
     - [Set/unset "attr" types](#gsat)
 - [Meta](#meta)
     - [Alias count](#count-completions)
@@ -68,6 +69,43 @@ See the [git-didi documentation] for more details.
 
 ## Commands <a id="commands"></a>
 Some aliases/commands I use frequently:
+
+### Private configuration beside public source
+
+`git private` keeps an independent private Git history for exact files in a public project's working directory. Ordinary `git`, editors, and shell tooling continue to use the public `.git`. Load the updated `.git-rc` (or add this repository's `private/` directory to `PATH`) to discover the command; `git private -h` shows help. It requires Git, `uv`, and Python 3.10+; GitHub pushes also require authenticated `gh`.
+
+```bash
+git private init
+git private add -- .envrc deploy/config.json
+git private status
+git private diff --cached
+git private commit -m 'Configure deployment'
+git private remote private git@github.com:my-org/private-config.git
+git private push
+```
+
+Initialization never creates a remote, and only `push` uploads anything. GitHub destinations must be verified private through `gh repo view` at push time, including when a separate push URL is configured. Non-GitHub HTTPS/SSH destinations and absolute local paths require an explicit trust choice for the exact resolved push URL: `git private remote --trust-private backup ssh://backup.example/config.git`, then `git private push backup`. No force pushes or arbitrary mutating Git command forwarding are provided.
+
+The default store is `${XDG_DATA_HOME:-$HOME/.local/share}/git-private/<project-and-worktree-hash>.git`; `init --store /absolute/path/private.git` selects another external location. Each canonical public worktree path has its own store, including linked worktrees. A generated public-repository identity in local Git configuration prevents a different repository at the same path from reusing an old store. The locator also lives in public local configuration, keyed by the worktree path hash; the store is bound to both the repository identity and that path. An existing checkout cannot silently take another worktree's store. To move a checkout, move the public directory normally, then run `git private init --store /existing/private.git --rebind` from its new location; the old worktree path must be absent. If the store itself moves, reconnect its old locator explicitly with `git config --local --unset private.store<worktree-path-hash>` before running `init --store /new/private.git`; the exact key is visible in `git config --local --get-regexp '^private\.store'`.
+
+The private-owned `.git-private.json` records the exact enrolled paths and corresponding public commit SHA. It stays canonical JSON through a private `info/attributes` rule that disables content filters for this one metadata file. Each private commit refreshes that SHA and commits only the validated private index plus the manifest. Other unstaged private edits stay unstaged. Repeat `-m` for message paragraphs or attribution trailers; `--author` follows Git's author syntax. Status lists enrolled files only. Diff, log, and show inspect private history and identify the store on stderr.
+
+Enrollment accepts exact regular files, including public-ignored files, with literal filename semantics after `--`. Directories and unexpanded globs, symlinks (including symlinked parents), traversal, nested repositories, Git metadata, public-owned paths, and file/directory prefix conflicts are refused. Ownership checks include both indexes and both current commits, so a staged deletion does not release ownership. Path comparisons conservatively ignore case for portability. File deletions and unenrollment are not supported in this first version. Before committing, the entire private index is validated, including entries staged using raw Git.
+
+Exact ignore entries are maintained in a per-worktree managed block in the public common Git directory's `info/exclude`, preserving unrelated rules. A shared `.gitignore` negation can override these local rules; enrollment fails with that rule's location so you can correct it manually. Private additions use force-add only for validated explicit files. Inherited Git repository/index/object selectors are cleared for both sides. Existing user/global hooks remain configured and run normally; no hooks or clone-time project scripts are automatically installed.
+
+For a new machine or checkout, explicitly clone the private metadata into an external directory, then bootstrap and restore:
+
+```bash
+git clone --bare git@github.com:my-org/private-config.git /secure/config.git
+cd /path/to/public-checkout
+git private init --attach --store /secure/config.git
+git private materialize
+```
+
+Attach registers the store and local excludes without restoring files. Materialization validates all destinations before writing and refuses public ownership, existing untracked files, or symlink collisions. It writes committed bytes directly, without running content filters. `materialize --resume` permits already-present files only when their bytes and executable mode match the private commit; it restores only missing enrolled files and the manifest. A normal public clone performs none of this setup automatically.
+
+These are workflow safeguards, not a boundary against raw Git commands: a direct public `git add -f` can still stage ignored private files. Private storage controls access and does not encrypt credentials. Prefer secret-manager references or SOPS/age-encrypted files for actual secrets. The helper's commit and push commands require the same deliberate authorization as ordinary Git commands.
 
 ### Inspect commit graph <a id="graphs"></a>
 `ggr` ([`git-graph`]) and `gg` ([`git-graph-all`]) are my preferred ways to visualize Git branches and history.

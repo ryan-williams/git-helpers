@@ -1,0 +1,17 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["click"]
+# ///
+"""Manage private configuration alongside the ordinary public Git worktree."""
+
+from pathlib import Path
+from sys import path
+
+path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from git_helpers.private import main
+
+
+if __name__ == '__main__':
+    main()
