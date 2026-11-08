@@ -31,6 +31,26 @@ done
 shift $((OPTIND - 1))
 sha="${1:-$(git rev-parse HEAD)}"
 
+# With several GitHub remotes and no `gh repo set-default`, bare `gh` may query a repo the
+# push never went to, and the find phase times out with "no run found". Unless the repo is
+# already pinned (`-R`, `$GH_REPO`, a `gh-resolved` remote), use the current branch's push
+# remote (`branch.<b>.pushRemote` → `remote.pushDefault` → `branch.<b>.remote`), if it's on GitHub.
+if [ ${#repo[@]} -eq 0 ] && [ -z "${GH_REPO:-}" ] && ! git config --get-regexp '^remote\..*\.gh-resolved$' >/dev/null 2>&1; then
+  branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+  remote=''
+  if [ -n "$branch" ]; then
+    remote=$(git config "branch.$branch.pushRemote" || git config remote.pushDefault || git config "branch.$branch.remote" || true)
+  fi
+  url=''
+  if [ -n "$remote" ]; then
+    # Branch config may contain a URL directly (e.g. after `gh pr checkout`).
+    url=$(git remote get-url --push "$remote" 2>/dev/null || printf '%s\n' "$remote")
+  fi
+  if [[ "$url" =~ ^(git@github\.com:|https://github\.com/|ssh://git@github\.com/)([[:alnum:]_.-]+/[[:alnum:]_.-]+)$ ]]; then
+    repo=(-R "${BASH_REMATCH[2]%.git}")
+  fi
+fi
+
 if [[ "$sha" =~ ^[0-9]+$ ]]; then
   ids=("$sha")
 else
