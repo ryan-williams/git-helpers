@@ -3,6 +3,7 @@
   wtl  = worktree list
   wtlk = worktree lock
   wtmv = worktree move
+  wtn  = worktree-name
   wtp  = worktree prune
   wtrm = worktree remove
   wtrp = worktree repair

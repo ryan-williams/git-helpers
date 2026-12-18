@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Get/set a per-worktree display name (Git config `prompt.name`).
+#
+# The PS1 machinery (~/.rc/color/.colors-rc) shows it — in the prompt and the
+# terminal-title escape — in place of the derived `<repo>` / `<main-repo>/<wt-dir>`
+# component, e.g. `hccs-odo` instead of `transcripts/odo`.
+#
+# Usage:
+#   git worktree-name          # print current name (exit 1 if unset)
+#   git worktree-name <name>   # set name for this worktree (or repo, if not a WT)
+#   git worktree-name -u       # unset
+set -euo pipefail
+
+usage() {
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  -u|--unset) exec git config --worktree --unset prompt.name ;;
+  '') exec git config --get prompt.name ;;
+  -*) usage >&2; exit 2 ;;
+esac
+
+# `git config --worktree` refuses in a multi-worktree repo until
+# `extensions.worktreeConfig` is enabled — and enabling it makes a shared-config
+# `core.bare=true` / `core.worktree` apply to (and break) every linked worktree,
+# so those must move into the main worktree's `config.worktree` first (see
+# "CONFIGURATION FILE" in `git help worktree`).
+if [ "$(git config --get extensions.worktreeConfig 2>/dev/null || true)" != "true" ]; then
+  common="$(git rev-parse --path-format=absolute --git-common-dir)"
+  git config extensions.worktreeConfig true
+  if [ "$(git config --local --get core.bare 2>/dev/null || true)" = "true" ]; then
+    git -C "$common" config --worktree core.bare true
+    git config --local --unset core.bare
+  fi
+  if wt="$(git config --local --get core.worktree 2>/dev/null)"; then
+    git -C "$common" config --worktree core.worktree "$wt"
+    git config --local --unset core.worktree
+  fi
+fi
+exec git config --worktree prompt.name "$1"

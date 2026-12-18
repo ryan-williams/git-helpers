@@ -64,7 +64,7 @@ delay=3
 ids=()
 while true; do
   mapfile -t ids < <(
-    gh run list "${repo[@]}" "${workflow[@]}" -L 30 --json databaseId,headSha \
+    gh run list "${repo[@]}" "${workflow[@]}" --commit "$sha" -L 30 --json databaseId,headSha \
       -q ".[] | select(.headSha == \"$sha\") | .databaseId"
   )
   [ ${#ids[@]} -gt 0 ] && break
