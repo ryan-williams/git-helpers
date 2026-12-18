@@ -605,6 +605,38 @@ class PrivateTest(TestCase):
         discovery = run([str(ROOT / 'help/git-command-exists'), 'private'], env={**environ, 'PATH': f'{ROOT / "private"}:{environ["PATH"]}'}, capture_output=True)
         self.assertEqual((discovery.returncode, discovery.stdout, discovery.stderr), (0, b'', b''))
 
+    def test_path_prints_the_store_git_directory(self) -> None:
+        self.initialize()
+        self.assertEqual(self.invoke('path').stdout, f'{self.store}\n')
+
+    def test_remote_without_arguments_lists_remotes(self) -> None:
+        self.initialize()
+        self.assertEqual(self.invoke('remote').stdout, '')
+        destination = self.base / 'destination.git'
+        self.assertEqual(run(['git', 'init', '--quiet', '--bare', str(destination)], capture_output=True).returncode, 0)
+        self.invoke('remote', 'backup', str(destination))
+        self.assertEqual(self.invoke('remote').stdout.splitlines(), [
+            f'backup\t{destination} (fetch)',
+            f'backup\t{destination} (push)',
+        ])
+        self.assert_error(self.invoke('remote', '-t', success=False), '--trust-private requires NAME and URL')
+        self.assert_error(self.invoke('remote', 'backup', success=False), 'Provide NAME and URL to register a remote, or neither to list them')
+
+    def test_exec_runs_git_against_the_store_ignoring_inherited_selectors(self) -> None:
+        self.commit_private()
+        result = run(
+            [executable, '-c', f'import sys; sys.path.insert(0, {str(ROOT)!r}); from git_helpers.private import main; main()', 'exec', 'ls-files'],
+            cwd=self.project,
+            env={**environ, 'GIT_DIR': str(self.base / 'nonexistent.git')},
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout.decode().splitlines(), ['.envrc', MANIFEST, 'deploy/config.json'])
+
+    def test_exec_refuses_push(self) -> None:
+        self.commit_private()
+        self.assert_error(self.invoke('exec', 'push', 'backup', success=False), 'Use git private push, which verifies the destination is private')
+
 
 if __name__ == '__main__':
     main()

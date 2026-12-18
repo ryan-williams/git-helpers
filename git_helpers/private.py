@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from fcntl import LOCK_EX, LOCK_UN, flock
 from hashlib import sha256
 from json import JSONDecodeError, dumps, loads
-from os import environ, fsync
+from os import environ, execvpe, fsync
 from pathlib import Path, PurePosixPath
 from re import fullmatch
 from stat import S_IMODE
@@ -15,7 +15,7 @@ from typing import Iterator
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from click import ClickException, Path as ClickPath, argument, echo, group, option
+from click import ClickException, Path as ClickPath, UNPROCESSED, argument, echo, group, option
 
 
 MANIFEST = '.git-private.json'
@@ -459,6 +459,29 @@ def add_files(files: tuple[str, ...]) -> None:
             echo(f'Staged private path: {name}')
 
 
+@main.command('path')
+def store_path() -> None:
+    """Print the private store's Git directory (for shell integration, e.g. `gprt`)."""
+    store = Project.discover().store()
+    echo(str(store.path))
+
+
+@main.command('exec', context_settings={'ignore_unknown_options': True})
+@argument('args', nargs=-1, required=True, type=UNPROCESSED)
+def exec_command(args: tuple[str, ...]) -> None:
+    """Run an arbitrary Git command or alias against the private store.
+
+    The public root is the working tree, e.g. `git private exec r` lists the
+    private remotes verbosely. `push` is refused; `git private push` verifies
+    the destination is private first.
+    """
+    store = Project.discover().store()
+    if args[0] == 'push':
+        raise ClickException('Use git private push, which verifies the destination is private')
+    env = {k: v for k, v in environ.items() if k not in SELECTORS}
+    execvpe('git', ['git', f'--git-dir={store.path}', f'--work-tree={store.project.root}', *args], env)
+
+
 @main.command('status')
 def status() -> None:
     """Inspect enrolled paths only; public untracked sources are never candidates."""
@@ -602,15 +625,22 @@ def supported_destination(url: str) -> bool:
 
 @main.command('remote')
 @option('-t', '--trust-private', is_flag=True, help='Record an explicit trust choice for this exact non-GitHub push destination.')
-@argument('name')
-@argument('url')
+@argument('name', required=False)
+@argument('url', required=False)
 def remote(
     trust_private: bool,
-    name: str,
-    url: str,
+    name: str | None,
+    url: str | None,
 ) -> None:
-    """Register a destination; does not create a repository or upload files."""
+    """Register a destination (no repository creation or upload), or list remotes with no arguments."""
     store = Project.discover().store()
+    if name is None:
+        if trust_private:
+            raise ClickException('--trust-private requires NAME and URL')
+        echo(store.git('remote', '-v').stdout.decode(), nl=False)
+        return
+    if url is None:
+        raise ClickException('Provide NAME and URL to register a remote, or neither to list them')
     if not fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', name) or not supported_destination(url):
         raise ClickException('Unsupported remote name or destination (use HTTPS, SSH, or an absolute local path)')
     with locked(store.path / 'git-private.lock'):

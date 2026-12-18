@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+
+alias gpra="git private add"
+alias gprc="git private commit"
+alias gprd="git private diff"
+alias gprl="git private log"
+alias gprp="git private push"
+alias gprs="git private status"
+alias gprx="git private exec"
+
+# Toggle this shell between the public repo and the `git private` overlay:
+# exports GIT_DIR/GIT_WORK_TREE so every git command and alias (gs, gl, gd,
+# gr, ...) operates on the private store. `git private` subcommands strip
+# those variables from their environment, so gprs/gprc/gprp keep working
+# while toggled. Raw `git push` while toggled skips `git private push`'s
+# private-destination check — push with gprp.
+gprt() {
+  if [ -n "$GIT_PRIVATE" ]; then
+    unset GIT_DIR GIT_WORK_TREE GIT_PRIVATE
+    echo "git private overlay: off" >&2
+  else
+    local root store name
+    root="$(git rev-parse --show-toplevel)" || return
+    store="$(git private path)" || return
+    name="$(git config --get prompt.name 2>/dev/null)"
+    export GIT_DIR="$store" GIT_WORK_TREE="$root" GIT_PRIVATE=1
+    # Store-local conveniences: PS1 reads prompt.name through GIT_DIR, and
+    # raw `git status` would otherwise list the whole public tree as untracked
+    git config prompt.name "${name:-$(basename "$root")}[private]"
+    git config status.showUntrackedFiles no
+    echo "git private overlay: on ($store)" >&2
+  fi
+}
