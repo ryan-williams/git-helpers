@@ -13,9 +13,11 @@ alias gprx="git private exec"
 # gr, ...) operates on the private store. `git private` subcommands strip
 # those variables from their environment, so gprs/gprc/gprp keep working
 # while toggled. Raw `git push` while toggled skips `git private push`'s
-# private-destination check — push with gprp.
+# private-destination check — push with gprp. Leaving the checkout turns the
+# overlay off automatically (see __gprt_auto_off below); programs started
+# while toggled still inherit it.
 gprt() {
-  if [ -n "$GIT_PRIVATE" ]; then
+  if [ -n "${GIT_PRIVATE:-}" ]; then
     unset GIT_DIR GIT_WORK_TREE GIT_PRIVATE
     echo "git private overlay: off" >&2
   else
@@ -31,3 +33,29 @@ gprt() {
     echo "git private overlay: on ($store)" >&2
   fi
 }
+
+# The exported GIT_DIR/GIT_WORK_TREE follow the shell out of the checkout:
+# git in any other directory — and any program started there — would act on
+# the store. Turn the overlay off at the first prompt drawn outside the
+# checkout. Runs before __prompt_command (prepended below), so that prompt
+# already reflects the off state; $? is preserved for __prompt_command's
+# exit-status coloring.
+__gprt_auto_off() {
+  local ec=$?
+  if [ -n "${GIT_PRIVATE:-}" ]; then
+    local inside=
+    if [ -n "${GIT_WORK_TREE:-}" ]; then
+      case "$(pwd -P)" in
+        "${GIT_WORK_TREE:-}"|"${GIT_WORK_TREE:-}"/*) inside=1 ;;
+      esac
+    fi
+    if [ -z "$inside" ]; then
+      echo "git private overlay: auto-off (left ${GIT_WORK_TREE:-?})" >&2
+      unset GIT_DIR GIT_WORK_TREE GIT_PRIVATE
+    fi
+  fi
+  return $ec
+}
+if [[ ! "$PROMPT_COMMAND" =~ (^|;)__gprt_auto_off(;|$) ]]; then
+  PROMPT_COMMAND="__gprt_auto_off${PROMPT_COMMAND:+;}$PROMPT_COMMAND"
+fi
