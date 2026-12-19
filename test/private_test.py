@@ -637,6 +637,26 @@ class PrivateTest(TestCase):
         self.commit_private()
         self.assert_error(self.invoke('exec', 'push', 'backup', success=False), 'Use git private push, which verifies the destination is private')
 
+    def test_commit_uses_the_public_worktrees_resolved_identity(self) -> None:
+        for key in ('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'):
+            self.addCleanup(environ.__setitem__, key, environ.pop(key))
+        # The public worktree resolves an identity (e.g. via includeIf or its
+        # worktree config) that differs from the global default, which is all
+        # the store's own resolution would see.
+        self.git('config', 'user.name', 'Org User')
+        self.git('config', 'user.email', 'org@example.invalid')
+        self.commit_private()
+        identities = self.git('log', '-1', '--format=%an <%ae>%n%cn <%ce>', private=True).splitlines()
+        self.assertEqual(identities, ['Org User <org@example.invalid>'] * 2)
+        # A store-local identity (set by hand, or through an include.path in the
+        # store's config) wins over the injected public one, per key.
+        self.git('config', 'user.email', 'store@example.invalid', private=True)
+        self.write('.envrc', 'export CONFIG_REF=updated\n')
+        self.invoke('add', '--', '.envrc')
+        self.invoke('commit', '-m', 'Updated fixture')
+        identities = self.git('log', '-1', '--format=%an <%ae>%n%cn <%ce>', private=True).splitlines()
+        self.assertEqual(identities, ['Org User <store@example.invalid>'] * 2)
+
 
 if __name__ == '__main__':
     main()

@@ -21,15 +21,21 @@ gprt() {
     unset GIT_DIR GIT_WORK_TREE GIT_PRIVATE
     echo "git private overlay: off" >&2
   else
-    local root store name
+    local root store name uname uemail
     root="$(git rev-parse --show-toplevel)" || return
     store="$(git private path)" || return
     name="$(git config --get prompt.name 2>/dev/null)"
+    uname="$(git config --get user.name 2>/dev/null)"
+    uemail="$(git config --get user.email 2>/dev/null)"
     export GIT_DIR="$store" GIT_WORK_TREE="$root" GIT_PRIVATE=1
     # Store-local conveniences: PS1 reads prompt.name through GIT_DIR, and
     # raw `git status` would otherwise list the whole public tree as untracked
     git config prompt.name "${name:-$(basename "$root")}[private]"
     git config status.showUntrackedFiles no
+    # The store sits outside every includeIf path, so raw commits while toggled
+    # would fall back to the global identity; mirror the public worktree's
+    [ -n "$uname" ] && git config user.name "$uname"
+    [ -n "$uemail" ] && git config user.email "$uemail"
     echo "git private overlay: on ($store)" >&2
   fi
 }

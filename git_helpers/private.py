@@ -153,6 +153,15 @@ class Project:
             raise ClickException(f'Cannot read public configuration: {key}')
         return result.stdout.decode().strip()
 
+    def resolved(self, key: str) -> str | None:
+        """Full-stack value (system/global/includeIf/local/worktree), as a commit made in the public worktree would resolve it; config() is local-only."""
+        result = self.git('config', '--get', key, check=False)
+        if result.returncode == 1:
+            return None
+        if result.returncode:
+            raise ClickException(f'Cannot resolve public configuration: {key}')
+        return result.stdout.decode().strip()
+
     def public_sha(self) -> str | None:
         result = self.git('rev-parse', '--verify', '--quiet', 'HEAD', check=False)
         if result.returncode == 1:
@@ -546,7 +555,16 @@ def commit(author: str | None, message: tuple[str, ...]) -> None:
         with project.exclusions(paths):
             store.stage_manifest({**manifest, 'public_commit': sha}, [])
             store.validate(store.manifest())
-            args = ['commit']
+            # The store lives outside every includeIf path, so its own resolution
+            # would fall back to the global identity. Inject the public worktree's,
+            # unless the store's local config supplies its own (includes honored).
+            args = [
+                arg
+                for key in ('user.name', 'user.email')
+                if store.config(key) is None and (value := project.resolved(key)) is not None
+                for arg in ('-c', f'{key}={value}')
+            ]
+            args.append('commit')
             if author:
                 args.extend(['--author', author])
             for paragraph in message:
