@@ -625,6 +625,21 @@ def github_repo(url: str) -> str | None:
     return None
 
 
+def github_private(repo: str, cwd: Path) -> bool | None:
+    """Whether GitHub says `repo` is private; None if the answer is about another repository (e.g. after a rename) or is missing."""
+    result = execute(['gh', 'repo', 'view', f'https://github.com/{repo}', '--json', 'isPrivate,nameWithOwner'], cwd, check=False)
+    if result.returncode:
+        raise ClickException('Cannot verify GitHub visibility; check authentication and repository access')
+    try:
+        answer = loads(result.stdout)
+    except (JSONDecodeError, UnicodeDecodeError) as e:
+        raise ClickException('Cannot verify GitHub visibility: invalid response') from e
+    if not isinstance(answer, dict) or str(answer.get('nameWithOwner')).casefold() != repo.casefold():
+        return None
+    private = answer.get('isPrivate')
+    return private if isinstance(private, bool) else None
+
+
 def supported_destination(url: str) -> bool:
     if any(ord(c) < 32 or ord(c) == 127 for c in url):
         return False
@@ -689,14 +704,7 @@ def push(name: str) -> None:
         url = urls[0]
         repo = github_repo(url)
         if repo:
-            result = execute(['gh', 'repo', 'view', f'https://github.com/{repo}', '--json', 'isPrivate,nameWithOwner'], store.project.root, check=False)
-            if result.returncode:
-                raise ClickException('Cannot verify GitHub visibility; check authentication and repository access')
-            try:
-                visibility = loads(result.stdout)
-            except (JSONDecodeError, UnicodeDecodeError) as e:
-                raise ClickException('Cannot verify GitHub visibility: invalid response') from e
-            if not isinstance(visibility, dict) or visibility.get('isPrivate') is not True or str(visibility.get('nameWithOwner')).casefold() != repo.casefold():
+            if github_private(repo, store.project.root) is not True:
                 raise ClickException('Refusing push: GitHub destination is not verified private')
         elif 'github.com' in url.casefold() or store.config(f'private.trust-{name}') != url:
             raise ClickException('Non-GitHub destination requires an exact explicit remote --trust-private choice')

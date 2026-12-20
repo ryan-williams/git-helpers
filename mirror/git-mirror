@@ -1,0 +1,17 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["click"]
+# ///
+"""Work in a private repository; publish its `main` to a public one."""
+
+from pathlib import Path
+from sys import path
+
+path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from git_helpers.mirror import main
+
+
+if __name__ == '__main__':
+    main()

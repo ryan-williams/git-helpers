@@ -109,6 +109,39 @@ Attach registers the store and local excludes without restoring files. Materiali
 
 These are workflow safeguards, not a boundary against raw Git commands: a direct public `git add -f` can still stage ignored private files. Private storage controls access and does not encrypt credentials. Prefer secret-manager references or SOPS/age-encrypted files for actual secrets. The helper's commit and push commands require the same deliberate authorization as ordinary Git commands.
 
+### Private work, public `main`
+
+`git mirror` covers the other public/private split. They're independent, and one checkout can use both:
+
+| | Overlay (`git private`) | Mirror (`git mirror`) |
+|---|---|---|
+| What's private | Files: configs, plans | The process: branches, proposals, discussion |
+| Private repo holds | Only those files, with their own history | The whole project |
+| What goes public | None of it | `main`, as the same commits |
+| Private repo's name | `<name>-private` | `<name>-dev` |
+
+Work happens in the private `<name>-dev`, whose `main` only takes squashed commits. Publishing fast-forwards the public repository's `main` to those same commits, so the two never diverge. Everything on the private `main` is meant to become public, messages and author addresses included.
+
+```bash
+git mirror init d c     # d: private remote, c: public remote
+git mirror status       # commits waiting, divergence, other public branches/tags, whether the guard is active
+git mirror publish -n   # run the checks and list the commits
+git mirror publish      # list them, ask, then push
+```
+
+`init` checks with `gh` that one repository is private and the other public, makes local `main` track the private one, and installs a `pre-push` guard. With `-c` it creates a missing `<name>-dev` on GitHub and starts its `main` from the public one; otherwise it creates nothing. It stops rather than replace someone else's `pre-push` hook, and it confirms that Git really runs the guard: a `core.hooksPath` set by the repository (husky etc.) is refused, and a global one has to call the repository's own hooks. `-b` names a branch other than `main`.
+
+The guard (`git mirror check`) applies to every push to the public repository, with or without `-f`, whether it's given as a remote name, an SSH or HTTPS URL, or an SSH host alias. Other destinations are left alone. It refuses:
+
+- any ref but `main`, and any deletion
+- a commit that isn't on the private `main` right now (it asks the remote, and refuses if it can't)
+- anything but a fast-forward
+- merge commits, which carry a branch's own history along
+- commits touching a file enrolled in `git private`, even if a later commit removes it
+- tags, unless `mirror.tags` is true (for one push: `git -c mirror.tags=true push c v1`), and then only new ones on commits that are already public
+
+Limits: `git push --no-verify` skips it, as does pushing from another clone where `init` hasn't run. A branch fast-forwarded into the private `main` without squashing looks like ordinary commits; `publish` listing them is what catches that. A push directly to the public `main` that passes the checks isn't confirmed. Both repositories have the same workflows, so give each job an `if: github.repository == '<org>/<name>'` (or `-dev`), before `init -c` too, since creating the private repository pushes to it. It needs Git 2.36+.
+
 ### Inspect commit graph <a id="graphs"></a>
 `ggr` ([`git-graph`]) and `gg` ([`git-graph-all`]) are my preferred ways to visualize Git branches and history.
 

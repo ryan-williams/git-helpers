@@ -1,6 +1,18 @@
 # `git mirror`: work in a private repo, publish its `main` to a public one
 
-Status: requested 2026-12-20. Not started.
+Status: built 2026-12-20 (`git_helpers/mirror.py`, `mirror/git-mirror`, `test/mirror_test.py`; README "Private work, public `main`"). Not done here: the global `CLAUDE.md` section (see Docs), which is the user's to approve.
+
+## As built
+
+Where it goes beyond the design below, or settles something it left open:
+
+- `init` takes `-b`/`--branch` for a branch other than `main`. Both remotes must be GitHub repositories, since nothing else can confirm who sees them.
+- `init` also sets `branch.main.pushRemote` when `remote.pushDefault` (or an existing `pushRemote`) would send a bare `git push` somewhere other than the private remote.
+- `init` and `status` find out whether the guard runs by having Git run its `pre-push` hook (`git hook run`, Git 2.36+) with nothing to push. That covers a global `core.hooksPath` that doesn't chain, as well as one set by the repository.
+- Tags need `mirror.tags=true`, from any config scope, so `git -c mirror.tags=true push` allows one push. An existing public tag can't be moved.
+- Destinations are compared by host and path, with SSH host aliases resolved by `ssh -G`. A repository's old name on GitHub, which redirects, isn't recognized.
+- The overlay check reads every store registered in the repository's config, committed and staged. If one can't be read, it refuses.
+- `status` and `publish` show author addresses, which also become public.
 
 ## Two patterns
 
