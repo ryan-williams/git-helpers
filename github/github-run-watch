@@ -11,8 +11,8 @@
 # failed-job summary.
 #
 # Usage: github-run-watch [-w workflow.yml] [-R owner/repo] [-t find-timeout] [sha|run-id]
-#   Defaults to HEAD's sha. An all-digits argument is a run id — the
-#   find phase is skipped (how `ghwr -W` chains in post-dispatch).
+#   Defaults to HEAD's sha. An all-digits argument that isn't a local rev
+#   is a run id: the find phase is skipped (how `ghwr -W` chains in).
 #   Watches all matched runs; exits nonzero if any failed.
 set -euo pipefail
 
@@ -51,7 +51,10 @@ if [ ${#repo[@]} -eq 0 ] && [ -z "${GH_REPO:-}" ] && ! git config --get-regexp '
   fi
 fi
 
-if [[ "$sha" =~ ^[0-9]+$ ]]; then
+# An all-digit argument is a run id — unless it resolves as a local rev: a 7-char
+# abbreviated sha is all digits ~4% of the time ((10/16)^7), and those belong to the
+# find phase below (an 11-digit run id colliding with a commit prefix is ~never).
+if [[ "$sha" =~ ^[0-9]+$ ]] && ! git rev-parse --verify --quiet "$sha^{commit}" >/dev/null 2>&1; then
   ids=("$sha")
 else
 # `gh` reports the full 40-char headSha and the match below is exact, so a short sha — or
@@ -78,21 +81,32 @@ done
 fi
 
 watch_run() {
-  local id="$1" delay=5 last='' t0 line status conclusion name
+  local id="$1" delay=5 last='' t0 line status conclusion name errs=0
   t0=$(date +%s)
   while true; do
-    line=$(gh run view "${repo[@]}" "$id" --json status,conclusion,workflowName \
-      -q '[.workflowName, .status, .conclusion // ""] | join("\t")')
-    IFS=$'\t' read -r name status conclusion <<< "$line"
-    if [ "$status" != "$last" ]; then
-      printf '%s #%s: %s%s (%ss)\n' "$name" "$id" "$status" \
-        "${conclusion:+ → $conclusion}" "$(( $(date +%s) - t0 ))"
-      last="$status"
-    fi
-    if [ "$status" = "completed" ]; then
-      [ "$conclusion" = "success" ] && return 0
-      gh run view "${repo[@]}" "$id" | sed -n '/JOBS/,$p' | head -40
-      return 1
+    # A failed poll must not loop forever (it leaves status empty, which never
+    # equals "completed" — e.g. a 404 for a nonexistent run id). Tolerate a
+    # couple, so a transient network error doesn't kill an hour-long watch.
+    if line=$(gh run view "${repo[@]}" "$id" --json status,conclusion,workflowName \
+      -q '[.workflowName, .status, .conclusion // ""] | join("\t")'); then
+      errs=0
+      IFS=$'\t' read -r name status conclusion <<< "$line"
+      if [ "$status" != "$last" ]; then
+        printf '%s #%s: %s%s (%ss)\n' "$name" "$id" "$status" \
+          "${conclusion:+ → $conclusion}" "$(( $(date +%s) - t0 ))"
+        last="$status"
+      fi
+      if [ "$status" = "completed" ]; then
+        [ "$conclusion" = "success" ] && return 0
+        gh run view "${repo[@]}" "$id" | sed -n '/JOBS/,$p' | head -40
+        return 1
+      fi
+    else
+      errs=$(( errs + 1 ))
+      if [ "$errs" -ge 3 ]; then
+        echo "giving up on run $id after $errs consecutive failed polls" >&2
+        return 1
+      fi
     fi
     sleep "$delay"
     delay=$(( delay * 3 / 2 )); [ "$delay" -gt 60 ] && delay=60
