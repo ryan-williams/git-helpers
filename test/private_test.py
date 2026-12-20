@@ -98,6 +98,37 @@ class PrivateTest(TestCase):
     def tracked(self, private: bool = False) -> list[str]:
         return self.git('ls-files', '-z', private=private).rstrip('\0').split('\0')
 
+    def drop_identity_environment(self) -> None:
+        """Let config, not the fixture's GIT_AUTHOR_*/GIT_COMMITTER_* variables, decide identities."""
+        for key in ('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'):
+            self.addCleanup(environ.__setitem__, key, environ.pop(key))
+
+    def identities(self) -> list[str]:
+        return self.git('log', '-1', '--format=%an <%ae>%n%cn <%ce>', private=True).splitlines()
+
+    def shell(self, script: str) -> list[str]:
+        """Run `script` in bash with `private/.git-rc` sourced, from the public root."""
+        bin = self.base / 'bin'
+        bin.mkdir(exist_ok=True)
+        uv = bin / 'uv'  # The `git-private` wrapper's shebang is `uv run --script <wrapper>`
+        uv.write_text(f'#!/bin/sh\nshift 2\nexec {executable} "$@"\n')
+        uv.chmod(0o755)
+        prelude = f'''
+source {ROOT / 'private/.git-rc'}
+ident() {{ for v in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do git var $v | sed 's/ [0-9]* [-+][0-9]*$//'; done; }}
+variables() {{ env | grep '^GIT_\\(AUTHOR\\|COMMITTER\\)_' | sort; }}
+stored() {{ git --git-dir={self.store} config --local --get-regexp '^user\\.' || echo 'no stored identity'; }}
+'''
+        result = run(
+            ['bash', '-c', prelude + script],
+            cwd=self.project,
+            env={**environ, 'PATH': f'{bin}:{ROOT / "private"}:{environ["PATH"]}'},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
     def assert_error(self, result, message: str) -> None:
         self.assertEqual(result.stdout, '')
         self.assertEqual(result.stderr, f'Error: {message}\n')
@@ -638,24 +669,85 @@ class PrivateTest(TestCase):
         self.assert_error(self.invoke('exec', 'push', 'backup', success=False), 'Use git private push, which verifies the destination is private')
 
     def test_commit_uses_the_public_worktrees_resolved_identity(self) -> None:
-        for key in ('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'):
-            self.addCleanup(environ.__setitem__, key, environ.pop(key))
+        self.drop_identity_environment()
         # The public worktree resolves an identity (e.g. via includeIf or its
         # worktree config) that differs from the global default, which is all
         # the store's own resolution would see.
         self.git('config', 'user.name', 'Org User')
         self.git('config', 'user.email', 'org@example.invalid')
         self.commit_private()
-        identities = self.git('log', '-1', '--format=%an <%ae>%n%cn <%ce>', private=True).splitlines()
-        self.assertEqual(identities, ['Org User <org@example.invalid>'] * 2)
-        # A store-local identity (set by hand, or through an include.path in the
-        # store's config) wins over the injected public one, per key.
+        self.assertEqual(self.identities(), ['Org User <org@example.invalid>'] * 2)
+        # A store-local identity wins over the injected public one, per key.
         self.git('config', 'user.email', 'store@example.invalid', private=True)
         self.write('.envrc', 'export CONFIG_REF=updated\n')
         self.invoke('add', '--', '.envrc')
         self.invoke('commit', '-m', 'Updated fixture')
-        identities = self.git('log', '-1', '--format=%an <%ae>%n%cn <%ce>', private=True).splitlines()
-        self.assertEqual(identities, ['Org User <store@example.invalid>'] * 2)
+        self.assertEqual(self.identities(), ['Org User <store@example.invalid>'] * 2)
+
+    def test_commit_uses_an_identity_the_stores_config_includes(self) -> None:
+        self.drop_identity_environment()
+        self.git('config', 'user.name', 'Org User')
+        self.git('config', 'user.email', 'org@example.invalid')
+        self.enroll()
+        included = self.base / 'identity.config'
+        included.write_text('[user]\n email = included@example.invalid\n')
+        self.git('config', 'include.path', str(included), private=True)
+        self.invoke('commit', '-m', 'Fixture configuration')
+        self.assertEqual(self.identities(), ['Org User <included@example.invalid>'] * 2)
+
+    def test_toggle_keeps_the_stores_own_identity(self) -> None:
+        self.drop_identity_environment()
+        self.git('config', 'user.name', 'Org User')
+        self.git('config', 'user.email', 'org@example.invalid')
+        self.initialize()
+        included = self.base / 'identity.config'
+        included.write_text('[user]\n name = Included User\n')
+        self.git('config', 'include.path', str(included), private=True)
+        self.git('config', 'user.email', 'store@example.invalid', private=True)
+        self.assertEqual(self.shell('gprt 2>/dev/null; ident; variables; gprt 2>/dev/null; stored'), [
+            'Included User <store@example.invalid>',
+            'Included User <store@example.invalid>',
+            'user.email store@example.invalid',
+        ])
+
+    def test_toggle_supplies_the_public_identity_to_the_toggled_shell_only(self) -> None:
+        self.drop_identity_environment()
+        self.git('config', 'user.name', 'Org User')
+        self.git('config', 'user.email', 'org@example.invalid')
+        self.initialize()
+        self.assertEqual(self.shell('''
+gprt 2>/dev/null; ident; variables; stored
+gprt 2>/dev/null; variables
+git config user.email moved@example.invalid
+gprt 2>/dev/null; ident
+cd ..; __gprt_auto_off 2>/dev/null; variables; stored
+'''), [
+            'Org User <org@example.invalid>',
+            'Org User <org@example.invalid>',
+            'GIT_AUTHOR_EMAIL=org@example.invalid',
+            'GIT_AUTHOR_NAME=Org User',
+            'GIT_COMMITTER_EMAIL=org@example.invalid',
+            'GIT_COMMITTER_NAME=Org User',
+            'no stored identity',
+            'Org User <moved@example.invalid>',
+            'Org User <moved@example.invalid>',
+            'no stored identity',
+        ])
+
+    def test_toggle_leaves_identity_variables_it_did_not_set(self) -> None:
+        self.drop_identity_environment()
+        self.git('config', 'user.name', 'Org User')
+        self.git('config', 'user.email', 'org@example.invalid')
+        self.initialize()
+        self.assertEqual(self.shell('''
+export GIT_AUTHOR_EMAIL=env@example.invalid
+gprt 2>/dev/null; ident
+gprt 2>/dev/null; variables
+'''), [
+            'Org User <env@example.invalid>',
+            'Org User <org@example.invalid>',
+            'GIT_AUTHOR_EMAIL=env@example.invalid',
+        ])
 
 
 if __name__ == '__main__':

@@ -252,8 +252,13 @@ class Store:
     ) -> CompletedProcess:
         return execute(['git', f'--git-dir={self.path}', f'--work-tree={self.project.root}', *args], self.project.root, data, check)
 
-    def config(self, key: str) -> str | None:
-        result = self.git('config', '--local', '--get', key, check=False)
+    def config(
+        self,
+        key: str,
+        includes: bool = False,
+    ) -> str | None:
+        """Store-local value; `includes` also follows `include.path`s in the store's config."""
+        result = self.git('config', '--local', *(['--includes'] if includes else []), '--get', key, check=False)
         if result.returncode == 1:
             return None
         if result.returncode:
@@ -561,7 +566,7 @@ def commit(author: str | None, message: tuple[str, ...]) -> None:
             args = [
                 arg
                 for key in ('user.name', 'user.email')
-                if store.config(key) is None and (value := project.resolved(key)) is not None
+                if store.config(key, includes=True) is None and (value := project.resolved(key)) is not None
                 for arg in ('-c', f'{key}={value}')
             ]
             args.append('commit')

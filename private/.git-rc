@@ -18,7 +18,7 @@ alias gprx="git private exec"
 # while toggled still inherit it.
 gprt() {
   if [ -n "${GIT_PRIVATE:-}" ]; then
-    unset GIT_DIR GIT_WORK_TREE GIT_PRIVATE
+    __gprt_off
     echo "git private overlay: off" >&2
   else
     local root store name uname uemail
@@ -27,17 +27,38 @@ gprt() {
     name="$(git config --get prompt.name 2>/dev/null)"
     uname="$(git config --get user.name 2>/dev/null)"
     uemail="$(git config --get user.email 2>/dev/null)"
-    export GIT_DIR="$store" GIT_WORK_TREE="$root" GIT_PRIVATE=1
+    export GIT_DIR="$store" GIT_WORK_TREE="$root" GIT_PRIVATE=1 GIT_PRIVATE_IDENT=
     # Store-local conveniences: PS1 reads prompt.name through GIT_DIR, and
     # raw `git status` would otherwise list the whole public tree as untracked
     git config prompt.name "${name:-$(basename "$root")}[private]"
     git config status.showUntrackedFiles no
     # The store sits outside every includeIf path, so raw commits while toggled
-    # would fall back to the global identity; mirror the public worktree's
-    [ -n "$uname" ] && git config user.name "$uname"
-    [ -n "$uemail" ] && git config user.email "$uemail"
+    # would fall back to the global identity; supply the public worktree's
+    __gprt_ident NAME name "$uname"
+    __gprt_ident EMAIL email "$uemail"
     echo "git private overlay: on ($store)" >&2
   fi
+}
+
+# Export a public identity value as GIT_AUTHOR_$1/GIT_COMMITTER_$1 for this
+# shell only (nothing is written to the store, so it can't go stale there),
+# unless the store sets user.$2 itself (includes honored) or the variable is
+# already set (e.g. by direnv). Record what was exported for __gprt_off.
+__gprt_ident() {
+  local var
+  [ -n "$3" ] || return 0
+  git config --local --includes --get "user.$2" >/dev/null && return 0
+  for var in "GIT_AUTHOR_$1" "GIT_COMMITTER_$1"; do
+    [ -n "${!var:-}" ] && continue
+    export "$var=$3"
+    GIT_PRIVATE_IDENT="${GIT_PRIVATE_IDENT:+$GIT_PRIVATE_IDENT }$var"
+  done
+}
+
+__gprt_off() {
+  # shellcheck disable=SC2086 # a space-separated list of variable names
+  [ -n "${GIT_PRIVATE_IDENT:-}" ] && unset $GIT_PRIVATE_IDENT
+  unset GIT_DIR GIT_WORK_TREE GIT_PRIVATE GIT_PRIVATE_IDENT
 }
 
 # The exported GIT_DIR/GIT_WORK_TREE follow the shell out of the checkout:
@@ -57,7 +78,7 @@ __gprt_auto_off() {
     fi
     if [ -z "$inside" ]; then
       echo "git private overlay: auto-off (left ${GIT_WORK_TREE:-?})" >&2
-      unset GIT_DIR GIT_WORK_TREE GIT_PRIVATE
+      __gprt_off
     fi
   fi
   return $ec
