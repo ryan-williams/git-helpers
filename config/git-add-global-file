@@ -1,11 +1,28 @@
 #!/usr/bin/env bash
 
+# Usage: git-add-global-file <config key> [file...]
+# Register each existing <file> under the multi-valued global <config key> (e.g.
+# `include.path`), skipping files already registered. The existing values are read
+# once, so a batch of N files costs one `git config` read, plus one `--add` per
+# missing file — callers should batch files into one invocation rather than loop.
+
 config="$1"
 shift
+if [ -z "$config" ] || [[ "$config" == */* ]]; then
+   # Catch a file path passed where the config key belongs
+   echo "Usage: git-add-global-file <config key> [file...]; got key: '$config'" >&2
+   exit 1
+fi
+existing="$(git config --global --get-all "$config")"
 for file in "$@"; do
-   if [ -f "$file" ] && ! git config --global --get-all "$config" | grep -q "^$file\$"; then
-       cmd=(git config --global --add "$config" "$file")
-       echo "${cmd[*]}" >&2
-       "${cmd[@]}"
-   fi
+   [ -f "$file" ] || continue
+   case $'\n'"$existing"$'\n' in
+      *$'\n'"$file"$'\n'*) ;;
+      *)
+         cmd=(git config --global --add "$config" "$file")
+         echo "${cmd[*]}" >&2
+         "${cmd[@]}"
+         existing+=$'\n'"$file"
+         ;;
+   esac
 done

@@ -71,7 +71,7 @@ alias gdwh="g dwh"
 # Install via: pipx install dffs
 # Only load git-diff-x aliases (gdx*), not diff-x (dx*) or comm-x (cx*)
 if command -v dffs-shell-integration &>/dev/null; then
-    eval "$(dffs-shell-integration bash git-diff-x)"
+    eval_cached dffs-git-diff-x dffs-shell-integration bash git-diff-x
 fi
 
 alias gwdf="g wdf"
@@ -95,5 +95,5 @@ alias gndn="g ndn"
 
 # Diff of diffs (git-didi - install via: pipx install git-didi)
 if command -v git-didi &>/dev/null; then
-    eval "$(git-didi shell-integration bash)"
+    eval_cached git-didi git-didi shell-integration bash
 fi

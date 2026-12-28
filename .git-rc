@@ -31,6 +31,38 @@ defn() {
   define_function "$@"
 }
 
+# Fallback for standalone use of this repo; normally defined by
+# runsascoded/.rc's `bash/vars/.vars-rc`, which is sourced first.
+if ! declare -F eval_cached > /dev/null; then
+  # eval_cached <name> <cmd> [args...]: cache `<cmd> [args...]` stdout in
+  # ${XDG_CACHE_HOME:-$HOME/.cache}/rc/<name>.bash, and source it. Regenerates
+  # when the cache is missing/empty, or older than the generator binary
+  # ($EVAL_CACHED_BIN if set, else `command -v <cmd>`, symlinks resolved).
+  eval_cached() {
+    local name="$1"
+    shift
+    local dir="${XDG_CACHE_HOME:-$HOME/.cache}/rc"
+    local cache="$dir/$name.bash"
+    local bin="${EVAL_CACHED_BIN:-}"
+    if [ -z "$bin" ]; then
+      bin="$(command -v "$1")" || bin=
+    fi
+    if [ -n "$bin" ] && [ -L "$bin" ]; then
+      bin="$(readlink -f "$bin" 2>/dev/null)" || bin=
+    fi
+    if [ ! -s "$cache" ] || { [ -n "$bin" ] && [ "$bin" -nt "$cache" ]; }; then
+      mkdir -p "$dir"
+      if "$@" > "$cache.$$"; then
+        mv "$cache.$$" "$cache"
+      else
+        rm -f "$cache.$$"
+        return 1
+      fi
+    fi
+    source "$cache"
+  }
+fi
+
 append_to_path() {
   for arg in "$@"; do
     if [ -d "$arg" ]; then
@@ -55,10 +87,20 @@ append_subdir_to_path() {
 
     local gitconfig="$module/.gitconfig"
     if [ -s "$gitconfig" ]; then
-      git-add-global-file include.path "$gitconfig"
+      if [ -n "$_git_rc_batch" ]; then
+        # Batch mode (while this file is being sourced): one `git-add-global-file`
+        # call at the end registers all modules' `.gitconfig`s, instead of one
+        # `bash`+`git config`+`grep` fork-set per module (~40ms × 45 modules).
+        _git_rc_gitconfigs+=("$gitconfig")
+      else
+        git-add-global-file include.path "$gitconfig"
+      fi
     fi
   done
 }
+
+_git_rc_batch=1
+_git_rc_gitconfigs=()
 
 # do this first, because it bootstraps the
 append_subdir_to_path config
@@ -149,17 +191,24 @@ export pr="$DEFAULT_REMOTE/pr"
 
 root_setup() {
   local dir="$GIT_HELPERS_HOME"
-  [ -s "$dir/.gitcomplete" ] && source "$dir/.gitcomplete"
+  # Completions only matter in interactive shells, and cost ~0.1s to source
+  if [[ $- == *i* ]]; then
+    [ -s "$dir/.gitcomplete" ] && source "$dir/.gitcomplete"
 
-  if [ -n "$BASH_VERSION" ]; then
-    [ -s "$dir/.git-completion.bash" ] && source "$dir/.git-completion.bash"
+    if [ -n "$BASH_VERSION" ]; then
+      [ -s "$dir/.git-completion.bash" ] && source "$dir/.git-completion.bash"
+    fi
   fi
 
   # Source this repository's `.gitconfig` file from your global `.gitconfig`.
-  git add-global-config-file "$dir"/config/.gitconfig
+  _git_rc_gitconfigs+=("$dir"/config/.gitconfig)
 }
 root_setup
 unset -f root_setup
+
+unset _git_rc_batch
+git-add-global-file include.path "${_git_rc_gitconfigs[@]}"
+unset _git_rc_gitconfigs
 
 defn p parallel -k -j+0 --env PATH
 
@@ -169,10 +218,10 @@ git_set_sha() {
 export -f git_set_sha
 alias git-set-sha=git_set_sha
 
-git add-global-file core.excludesfile "$HOME/global.gitignore" "$HOME/git/ignore"
-git add-global-file core.attributesfile "$HOME/.gitattributes" "$HOME/git/attributes"
+git-add-global-file core.excludesfile "$HOME/global.gitignore" "$HOME/git/ignore"
+git-add-global-file core.attributesfile "$HOME/.gitattributes" "$HOME/git/attributes"
 
-# Source git alias completions
-if [ -f "$GIT_HELPERS_HOME/.git-alias-completions.bash" ]; then
+# Source git alias completions (interactive shells only)
+if [[ $- == *i* ]] && [ -f "$GIT_HELPERS_HOME/.git-alias-completions.bash" ]; then
   source "$GIT_HELPERS_HOME/.git-alias-completions.bash"
 fi
