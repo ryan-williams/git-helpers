@@ -39,6 +39,8 @@ _rc_init_instance() {
      "*.vars" \
      ".claude" \
      ".env" \
+     ".env.*.local" \
+     ".env.local" \
      ".envrc" \
      ".idea" \
      ".ipynb_checkpoints" \
