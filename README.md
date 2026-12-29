@@ -156,11 +156,9 @@ The first line shows that local branch `main` is checked out (`HEAD -> main`), a
 #### `gg` ([`git-graph-all`]) <a id="gg"></a>
 Same as [`ggr`](#ggr), but includes all branches (not just the current one).
 
-e.g., [runsascoded/.rc] shows several parallel branch lineages I maintain:
+e.g., [runsascoded/.rc] showed several parallel branch lineages I used to maintain (`gh-all`, `gh-server`, `gl-all`, `gl-server`; since collapsed into one branch, `srv`):
 
 ![](img/gg-rc.png)
-
-I develop on `gh-all`, and cherry-pick commits over to `gh-server`, `gl-all`, and `gl-server`.
 
 [git/git] shows wide merge lineages
 
